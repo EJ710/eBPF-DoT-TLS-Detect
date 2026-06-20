@@ -1,4 +1,5 @@
 DoT/tls_mon.o
 DoT/user_tls_mon
 DoT/test_ja3
+DoT/test_beacon
 *.o

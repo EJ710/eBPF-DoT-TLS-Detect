@@ -20,7 +20,7 @@ BPF_CFLAGS := -O2 -g -target bpf -D__TARGET_ARCH_$(ARCH) \
 
 USER_CFLAGS := -O2 -Wall -I/usr/include/$(MARCH)-linux-gnu \
   -I$(KDIR)/include -I$(KDIR)/include/uapi -I$(KDIR)/include/generated/uapi
-USER_LDLIBS := -lbpf -lssl -lcrypto -ljansson -lelf -lz
+USER_LDLIBS := -lbpf -lssl -lcrypto -ljansson -lelf -lz -lm
 
 .PHONY: all clean test
 
@@ -29,13 +29,19 @@ all: tls_mon.o user_tls_mon
 tls_mon.o: tls_mon.c vmlinux.h
 	$(CLANG) $(BPF_CFLAGS) -c tls_mon.c -o tls_mon.o
 
-user_tls_mon: user_tls_mon.c ja3.c ja3.h
-	$(CC) $(USER_CFLAGS) user_tls_mon.c ja3.c -o user_tls_mon $(USER_LDLIBS)
+user_tls_mon: user_tls_mon.c ja3.c ja3.h beacon.c beacon.h
+	$(CC) $(USER_CFLAGS) user_tls_mon.c ja3.c beacon.c -o user_tls_mon $(USER_LDLIBS)
 
-# Standalone parser test — pure userspace C, no root or eBPF needed.
-test: ja3.c ja3.h test_ja3.c
+# Standalone unit tests — pure userspace C, no root or eBPF needed.
+test: test_ja3 test_beacon
+
+test_ja3: ja3.c ja3.h test_ja3.c
 	$(CC) -Wall -Wextra ja3.c test_ja3.c -o test_ja3
 	./test_ja3
 
+test_beacon: beacon.c beacon.h test_beacon.c
+	$(CC) -Wall -Wextra beacon.c test_beacon.c -o test_beacon -lm
+	./test_beacon
+
 clean:
-	rm -f tls_mon.o user_tls_mon test_ja3
+	rm -f tls_mon.o user_tls_mon test_ja3 test_beacon

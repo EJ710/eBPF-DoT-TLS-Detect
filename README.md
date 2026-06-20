@@ -52,9 +52,14 @@ fingerprint computed from the captured TLS ClientHello:
   `server_name` (extension 0x0000) from the same ClientHello, so an alert names
   the destination host, not just its IP. SNI is unencrypted even under TLS 1.3
   (absent ECH), so this needs no decryption.
-- **`test_ja3.c`** — unit test with a known ClientHello (incl. GREASE + an SNI
-  extension) plus a truncation fuzz; verifies JA3 and SNI correctness without
-  needing eBPF.
+- **Beaconing detection** — `beacon.c` tracks per-IP connection timestamps and
+  flags low-jitter periodic patterns (a classic C2 "call home" signature) from
+  timing metadata alone — no fingerprint or decryption. A behavioral signal
+  independent of the JA3 match.
+- **`test_ja3.c` / `test_beacon.c`** — unit tests (`make test`). The JA3 test
+  uses a known ClientHello (incl. GREASE + SNI) plus a truncation fuzz; the
+  beacon test covers regular, jittered, irregular, and too-few-samples cases.
+  Both run in pure userspace, no eBPF needed.
 
 > Status: the parser is unit-tested in userspace, but the full eBPF build has
 > **not yet been run on-target** — verify `make` and a live capture on Linux

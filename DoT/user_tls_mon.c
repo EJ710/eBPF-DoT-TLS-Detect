@@ -19,6 +19,7 @@
 #include <bpf/btf.h>
 #include <time.h>
 #include "ja3.h"
+#include "beacon.h"
 
 #define MAX_PAYLOAD_SIZE 512
 
@@ -287,6 +288,17 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
     char *ja3 = calculate_ja3_from_payload(evt);
     if (!ja3) {
         return; // Skip non-TLS or invalid packets
+    }
+
+    // Behavioral signal: flag regular beaconing from this source, independent
+    // of whether the JA3 itself is known-bad.
+    struct timespec now_ts;
+    clock_gettime(CLOCK_MONOTONIC, &now_ts);
+    double now = now_ts.tv_sec + now_ts.tv_nsec / 1e9;
+    if (beacon_record(evt->src_ip, now)) {
+        char bip[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &evt->src_ip, bip, INET_ADDRSTRLEN);
+        printf("[BEHAVIOR] Regular beaconing pattern from %s — possible C2\n", bip);
     }
 
     // Check if JA3 is malicious

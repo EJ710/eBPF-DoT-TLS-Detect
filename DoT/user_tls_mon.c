@@ -21,8 +21,12 @@
 #include "ja3.h"
 #include "beacon.h"
 #include "score.h"
+#include "reputation.h"
 
 #define MAX_PAYLOAD_SIZE 512
+
+// Domain blocklist file (refreshed out-of-band by update_feeds.sh); optional.
+#define DOMAIN_BLOCKLIST_PATH "domain_blocklist.txt"
 
 struct event_data {
     __u8 payload[MAX_PAYLOAD_SIZE];
@@ -300,6 +304,10 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         printf("[BEHAVIOR] Regular beaconing pattern from %s — possible C2\n", bip);
     }
 
+    // SNI is plaintext in the ClientHello; extract once and check it against the
+    // domain reputation blocklist.
+    char *sni = sni_from_client_hello(evt->payload, evt->payload_len);
+
     // Fuse all signals into a risk score and a verdict. No single signal is
     // trusted on its own — see score.c.
     struct ip_rep prev = {0};
@@ -307,7 +315,7 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         bpf_map_lookup_elem(block_map_fd, &evt->src_ip, &prev);
     struct signals sig = {
         .ja3_known_bad = is_malicious_ja3(ja3),
-        .sni_bad_rep   = 0,   /* domain reputation feed not yet wired (M5) */
+        .sni_bad_rep   = (sni && domain_is_blocked(sni)) ? 1 : 0,
         .beaconing     = beaconing,
         .prior_strikes = (int)prev.strikes,
     };
@@ -330,16 +338,11 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         printf("Timestamp: %s\n", timestr);
         printf("Source IP: %s, Source Port: %u\n", src_ip, evt->src_port);
         printf("Destination IP: %s, Destination Port: %u\n", dst_ip, evt->dest_port);
-        printf("Signals: ja3_known_bad=%d beaconing=%d prior_strikes=%d\n",
-               sig.ja3_known_bad, sig.beaconing, sig.prior_strikes);
+        printf("Signals: ja3_known_bad=%d sni_bad_rep=%d beaconing=%d prior_strikes=%d\n",
+               sig.ja3_known_bad, sig.sni_bad_rep, sig.beaconing, sig.prior_strikes);
         printf("Payload Length: %u bytes\n", evt->payload_len);
         printf("JA3 Fingerprint: %s\n", ja3);
-
-        // SNI (server_name) is plaintext in the ClientHello — surface it so the
-        // alert names the destination host, not just its IP.
-        char *sni = sni_from_client_hello(evt->payload, evt->payload_len);
         printf("SNI (server name): %s\n", sni ? sni : "(none)");
-        free(sni);
 
         // Enforce: record a strike; block inline only on a BLOCK verdict.
         int blocked = record_strike(evt->src_ip, v == VERDICT_BLOCK);
@@ -370,6 +373,7 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         printf("[INFO] risk score %d/100 — below alert threshold\n", risk);
     }
 
+    free(sni);
     free(ja3);
 }
 
@@ -438,6 +442,15 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
 
+    // Optional domain reputation blocklist (absence is not fatal).
+    int rep_n = reputation_load(DOMAIN_BLOCKLIST_PATH);
+    if (rep_n < 0)
+        printf("[INFO] No domain blocklist at %s (SNI reputation disabled)\n",
+               DOMAIN_BLOCKLIST_PATH);
+    else
+        printf("[INFO] Loaded %d blocklisted domains from %s\n",
+               rep_n, DOMAIN_BLOCKLIST_PATH);
+
     printf("[DEBUG] Loading BPF object: %s\n", obj_filename);
     obj = bpf_object__open_file(obj_filename, NULL);
     err = libbpf_get_error(obj);
@@ -500,16 +513,26 @@ int main(int argc, char **argv) {
     printf("Monitoring interface %s for malicious TLS connections...\n", argv[1]);
     printf("Press Ctrl+C to stop monitoring.\n\n");
 
+    time_t last_refresh = time(NULL);
     while (running) {
         err = perf_buffer__poll(pb, 100);  // Reduced timeout for more responsive polling
         if (err < 0 && err != -EINTR) {
             fprintf(stderr, "[ERROR] Error polling perf buffer: %s\n", strerror(-err));
             break;
         }
+
+        // Hot-reload the domain blocklist if the feed file changed (every ~30s).
+        time_t nowt = time(NULL);
+        if (nowt - last_refresh >= 30) {
+            last_refresh = nowt;
+            if (reputation_refresh(DOMAIN_BLOCKLIST_PATH) == 1)
+                printf("[INFO] Domain blocklist reloaded\n");
+        }
     }
 
 cleanup:
     printf("[DEBUG] Cleaning up resources\n");
+    reputation_free();
     if (pb) {
         perf_buffer__free(pb);
     }

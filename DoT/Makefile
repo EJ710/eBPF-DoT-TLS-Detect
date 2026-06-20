@@ -29,11 +29,11 @@ all: tls_mon.o user_tls_mon
 tls_mon.o: tls_mon.c vmlinux.h
 	$(CLANG) $(BPF_CFLAGS) -c tls_mon.c -o tls_mon.o
 
-user_tls_mon: user_tls_mon.c ja3.c ja3.h beacon.c beacon.h score.c score.h
-	$(CC) $(USER_CFLAGS) user_tls_mon.c ja3.c beacon.c score.c -o user_tls_mon $(USER_LDLIBS)
+user_tls_mon: user_tls_mon.c ja3.c ja3.h beacon.c beacon.h score.c score.h reputation.c reputation.h
+	$(CC) $(USER_CFLAGS) user_tls_mon.c ja3.c beacon.c score.c reputation.c -o user_tls_mon $(USER_LDLIBS)
 
 # Standalone unit tests — pure userspace C, no root or eBPF needed.
-test: test_ja3 test_beacon test_score
+test: test_ja3 test_beacon test_score test_reputation
 
 test_ja3: ja3.c ja3.h test_ja3.c
 	$(CC) -Wall -Wextra ja3.c test_ja3.c -o test_ja3
@@ -47,5 +47,9 @@ test_score: score.c score.h test_score.c
 	$(CC) -Wall -Wextra score.c test_score.c -o test_score
 	./test_score
 
+test_reputation: reputation.c reputation.h test_reputation.c
+	$(CC) -Wall -Wextra reputation.c test_reputation.c -o test_reputation
+	./test_reputation
+
 clean:
-	rm -f tls_mon.o user_tls_mon test_ja3 test_beacon test_score
+	rm -f tls_mon.o user_tls_mon test_ja3 test_beacon test_score test_reputation

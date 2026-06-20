@@ -3,4 +3,6 @@ DoT/user_tls_mon
 DoT/test_ja3
 DoT/test_beacon
 DoT/test_score
+DoT/test_reputation
+DoT/ja3_fingerprints.csv
 *.o

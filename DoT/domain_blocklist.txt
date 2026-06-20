@@ -1,0 +1,9 @@
+# Domain blocklist — one domain per line; subdomains match automatically
+# (listing "evil.com" also blocks "c2.evil.com"). Lines starting with '#' and
+# blank lines are ignored. The running monitor hot-reloads this file (~30s).
+#
+# Refresh from live threat intel with:  ./update_feeds.sh
+#
+# To demo SNI blocking against the local test server (HTTPS_SERVER), which
+# presents SNI "localhost", uncomment the next line:
+# localhost

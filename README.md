@@ -66,10 +66,16 @@ fingerprint computed from the captured TLS ClientHello:
   verdict. No single signal blocks on its own — e.g. a bad JA3 alone alerts, but
   JA3 + beaconing (or JA3 + bad SNI) blocks. The verdict (not a lone JA3 match)
   now drives the alert and the inline block.
-- **`test_ja3.c` / `test_beacon.c`** — unit tests (`make test`). The JA3 test
-  uses a known ClientHello (incl. GREASE + SNI) plus a truncation fuzz; the
-  beacon test covers regular, jittered, irregular, and too-few-samples cases.
-  Both run in pure userspace, no eBPF needed.
+- **Observability** — `metrics.c` exports Prometheus counters
+  (`tlsmon_handshakes_total`, `tlsmon_alerts_total`, `tlsmon_blocks_total`,
+  `tlsmon_beaconing_total`) by atomically writing `tls_mon_metrics.prom` every
+  ~5s, scraped via the node_exporter textfile collector — no embedded HTTP
+  server. See `prometheus.example.yml` for the scrape + Grafana hints.
+- **Unit tests** (`make test`) — `test_ja3` (known ClientHello incl. GREASE +
+  SNI, plus truncation fuzz), `test_beacon` (regular/jittered/irregular/few),
+  `test_score` (weight + threshold matrix), `test_reputation` (exact/subdomain/
+  case + no-false-positive), `test_metrics` (exposition rendering). All pure
+  userspace, no eBPF needed.
 
 > Status: the parser is unit-tested in userspace, but the full eBPF build has
 > **not yet been run on-target** — verify `make` and a live capture on Linux

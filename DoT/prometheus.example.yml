@@ -1,0 +1,17 @@
+# Example Prometheus setup for the TLS monitor.
+#
+# The monitor writes tls_mon_metrics.prom in its working directory every ~5s.
+# Point node_exporter's textfile collector at that directory:
+#
+#   node_exporter --collector.textfile.directory=/path/to/DoT
+#
+# Then scrape node_exporter from Prometheus with the job below. In Grafana,
+# graph tlsmon_alerts_total / tlsmon_blocks_total / rate(tlsmon_handshakes_total[5m]).
+
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: tls_monitor
+    static_configs:
+      - targets: ['localhost:9100']   # node_exporter

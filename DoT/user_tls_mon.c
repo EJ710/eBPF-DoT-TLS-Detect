@@ -22,11 +22,15 @@
 #include "beacon.h"
 #include "score.h"
 #include "reputation.h"
+#include "metrics.h"
 
 #define MAX_PAYLOAD_SIZE 512
 
 // Domain blocklist file (refreshed out-of-band by update_feeds.sh); optional.
 #define DOMAIN_BLOCKLIST_PATH "domain_blocklist.txt"
+
+// Prometheus exposition file (scraped via node_exporter textfile collector).
+#define METRICS_PATH "tls_mon_metrics.prom"
 
 struct event_data {
     __u8 payload[MAX_PAYLOAD_SIZE];
@@ -292,6 +296,8 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         return; // Skip non-TLS or invalid packets
     }
 
+    metrics_inc_handshakes();
+
     // Behavioral signal: regular beaconing from this source, independent of
     // whether the JA3 itself is known-bad.
     struct timespec now_ts;
@@ -302,6 +308,7 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         char bip[INET_ADDRSTRLEN];
         inet_ntop(AF_INET, &evt->src_ip, bip, INET_ADDRSTRLEN);
         printf("[BEHAVIOR] Regular beaconing pattern from %s — possible C2\n", bip);
+        metrics_inc_beaconing();
     }
 
     // SNI is plaintext in the ClientHello; extract once and check it against the
@@ -344,8 +351,12 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         printf("JA3 Fingerprint: %s\n", ja3);
         printf("SNI (server name): %s\n", sni ? sni : "(none)");
 
+        metrics_inc_alerts();
+
         // Enforce: record a strike; block inline only on a BLOCK verdict.
         int blocked = record_strike(evt->src_ip, v == VERDICT_BLOCK);
+        if (blocked)
+            metrics_inc_blocks();
         printf("Enforcement: %s\n",
                blocked ? "IP BLOCKED — future packets dropped at the driver"
                        : "alert only (strike recorded)");
@@ -514,6 +525,7 @@ int main(int argc, char **argv) {
     printf("Press Ctrl+C to stop monitoring.\n\n");
 
     time_t last_refresh = time(NULL);
+    time_t last_metrics = time(NULL);
     while (running) {
         err = perf_buffer__poll(pb, 100);  // Reduced timeout for more responsive polling
         if (err < 0 && err != -EINTR) {
@@ -521,12 +533,19 @@ int main(int argc, char **argv) {
             break;
         }
 
-        // Hot-reload the domain blocklist if the feed file changed (every ~30s).
         time_t nowt = time(NULL);
+
+        // Hot-reload the domain blocklist if the feed file changed (every ~30s).
         if (nowt - last_refresh >= 30) {
             last_refresh = nowt;
             if (reputation_refresh(DOMAIN_BLOCKLIST_PATH) == 1)
                 printf("[INFO] Domain blocklist reloaded\n");
+        }
+
+        // Refresh the Prometheus exposition file (every ~5s).
+        if (nowt - last_metrics >= 5) {
+            last_metrics = nowt;
+            metrics_write(METRICS_PATH);
         }
     }
 

@@ -42,8 +42,13 @@ fingerprint computed from the captured TLS ClientHello:
 - **`tls_mon.c`** — capture window raised `128 -> 512` bytes so a full
   ClientHello reaches userspace. *This enlarges the verified copy loop — confirm
   the program still loads under the verifier on your kernel.*
-- **`test_ja3.c`** — unit test with a known ClientHello (incl. GREASE) plus a
-  truncation fuzz; verifies parser correctness without needing eBPF.
+- **SNI extraction** — `sni_from_client_hello()` pulls the plaintext
+  `server_name` (extension 0x0000) from the same ClientHello, so an alert names
+  the destination host, not just its IP. SNI is unencrypted even under TLS 1.3
+  (absent ECH), so this needs no decryption.
+- **`test_ja3.c`** — unit test with a known ClientHello (incl. GREASE + an SNI
+  extension) plus a truncation fuzz; verifies JA3 and SNI correctness without
+  needing eBPF.
 
 > Status: the parser is unit-tested in userspace, but the full eBPF build has
 > **not yet been run on-target** — verify `make` and a live capture on Linux

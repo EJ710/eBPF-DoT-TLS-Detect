@@ -273,6 +273,12 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         printf("Payload Length: %u bytes\n", evt->payload_len);
         printf("JA3 Fingerprint: %s\n", ja3);
 
+        // SNI (server_name) is plaintext in the ClientHello — surface it so the
+        // alert names the destination host, not just its IP.
+        char *sni = sni_from_client_hello(evt->payload, evt->payload_len);
+        printf("SNI (server name): %s\n", sni ? sni : "(none)");
+        free(sni);
+
         if (evt->payload_len > 0) {
             printf("Payload (first %u bytes): ", evt->payload_len > 32 ? 32 : evt->payload_len);
             for (unsigned int i = 0; i < evt->payload_len && i < 32; i++) {

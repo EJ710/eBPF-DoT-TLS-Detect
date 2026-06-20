@@ -174,3 +174,81 @@ no_extensions:
     ja3[pos < cap ? pos : cap - 1] = '\0';
     return ja3;
 }
+
+/*
+ * Skip the fixed ClientHello prologue (record + handshake headers, version,
+ * random, session_id, cipher suites, compression methods) and return the
+ * offset/end of the extensions block. Returns 0 on success, -1 otherwise.
+ */
+static int find_extensions(const uint8_t *buf, uint32_t len,
+                           uint32_t *ext_off, uint32_t *ext_end)
+{
+    uint32_t off = 0;
+
+    if (len < 5 || buf[0] != 0x16)
+        return -1;
+    off = 5;
+    if (off + 4 > len || buf[off] != 0x01)
+        return -1;
+    off += 4;
+    off += 2;                       /* client_version */
+    off += 32;                      /* random */
+    if (off + 1 > len)
+        return -1;
+    off += 1 + buf[off];            /* session_id */
+    if (off + 2 > len)
+        return -1;
+    off += 2 + ((buf[off] << 8) | buf[off + 1]);   /* cipher suites */
+    if (off + 1 > len)
+        return -1;
+    off += 1 + buf[off];            /* compression methods */
+    if (off + 2 > len)
+        return -1;
+    uint32_t total = (buf[off] << 8) | buf[off + 1];
+    off += 2;
+    uint32_t end = off + total;
+    if (end > len)
+        end = len;                  /* tolerate truncation */
+    *ext_off = off;
+    *ext_end = end;
+    return 0;
+}
+
+char *sni_from_client_hello(const uint8_t *buf, uint32_t len)
+{
+    uint32_t off, ext_end;
+
+    if (find_extensions(buf, len, &off, &ext_end) < 0)
+        return NULL;
+
+    while (off + 4 <= ext_end) {
+        uint16_t etype = (uint16_t)((buf[off] << 8) | buf[off + 1]);
+        uint16_t elen  = (uint16_t)((buf[off + 2] << 8) | buf[off + 3]);
+        off += 4;
+        if (off + elen > ext_end)
+            return NULL;
+
+        if (etype == 0x0000) {                       /* server_name */
+            uint32_t p = off;
+            if (p + 2 > off + elen)
+                return NULL;
+            p += 2;                                  /* server_name_list length */
+            if (p + 3 > off + elen)
+                return NULL;
+            uint8_t name_type = buf[p];              /* 0 == host_name */
+            uint16_t name_len = (uint16_t)((buf[p + 1] << 8) | buf[p + 2]);
+            p += 3;
+            if (name_type != 0 || p + name_len > off + elen)
+                return NULL;
+            char *sni = malloc((size_t)name_len + 1);
+            if (!sni)
+                return NULL;
+            memcpy(sni, buf + p, name_len);
+            sni[name_len] = '\0';
+            return sni;
+        }
+
+        off += elen;
+    }
+    return NULL;
+}

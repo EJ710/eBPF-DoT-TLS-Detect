@@ -42,6 +42,12 @@ fingerprint computed from the captured TLS ClientHello:
 - **`tls_mon.c`** — capture window raised `128 -> 512` bytes so a full
   ClientHello reaches userspace. *This enlarges the verified copy loop — confirm
   the program still loads under the verifier on your kernel.*
+- **Inline IP blocking + reputation** — a new `blocklist` LRU-hash map keyed by
+  source IP. On a malicious JA3, userspace records a strike (`flag_malicious_ip`)
+  and, once over `STRIKE_THRESHOLD`, marks the IP blocked; the XDP program then
+  drops every packet from that IP at the driver. This turns the tool from a
+  passive monitor into an inline enforcer and remembers repeat offenders.
+  *Kernel change — not yet verifier-tested on-target.*
 - **SNI extraction** — `sni_from_client_hello()` pulls the plaintext
   `server_name` (extension 0x0000) from the same ClientHello, so an alert names
   the destination host, not just its IP. SNI is unencrypted even under TLS 1.3

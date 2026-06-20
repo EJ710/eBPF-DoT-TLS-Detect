@@ -31,6 +31,17 @@ struct event_data {
     __u16 dest_port;
 };
 
+// Must match `struct ip_rep` in tls_mon.c exactly.
+struct ip_rep {
+    __u64 strikes;
+    __u64 last_seen_ns;
+    __u8  blocked;
+};
+
+// Number of malicious handshakes from one IP before it is blocked inline.
+// 1 = block on first detection; raise for repeat-offender mode.
+#define STRIKE_THRESHOLD 1
+
 struct ja3_fingerprint {
     char *digest;
     char *ja3;
@@ -43,6 +54,7 @@ static int ja3_db_count = 0;
 static struct bpf_object *obj = NULL;
 static int prog_fd = -1;
 static int map_fd = -1;
+static int block_map_fd = -1;
 static volatile int running = 1;
 static OSSL_PROVIDER *legacy_provider = NULL;
 static OSSL_PROVIDER *default_provider = NULL;
@@ -238,6 +250,30 @@ static int is_malicious_ja3(const char *ja3) {
     return 0;  // Not found = not malicious
 }
 
+// Record a malicious hit for `ip` (network byte order) and block it inline once
+// it crosses STRIKE_THRESHOLD. Returns 1 if the IP is now blocked.
+static int flag_malicious_ip(__u32 ip) {
+    struct ip_rep rep = {0};
+    struct timespec ts;
+
+    if (block_map_fd < 0)
+        return 0;
+
+    // Read-modify-write the existing reputation, if any (preserves strike count).
+    bpf_map_lookup_elem(block_map_fd, &ip, &rep);
+    rep.strikes++;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    rep.last_seen_ns = (__u64)ts.tv_sec * 1000000000ULL + (__u64)ts.tv_nsec;
+    if (rep.strikes >= STRIKE_THRESHOLD)
+        rep.blocked = 1;
+
+    if (bpf_map_update_elem(block_map_fd, &ip, &rep, BPF_ANY) != 0) {
+        fprintf(stderr, "[ERROR] Failed to update blocklist: %s\n", strerror(errno));
+        return 0;
+    }
+    return rep.blocked;
+}
+
 static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
     struct event_data *evt = (struct event_data *)data;
     if (size < sizeof(*evt)) {
@@ -278,6 +314,12 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         char *sni = sni_from_client_hello(evt->payload, evt->payload_len);
         printf("SNI (server name): %s\n", sni ? sni : "(none)");
         free(sni);
+
+        // Enforce: record the strike and (once over threshold) block this IP.
+        int now_blocked = flag_malicious_ip(evt->src_ip);
+        printf("Enforcement: %s\n",
+               now_blocked ? "IP BLOCKED — future packets dropped at the driver"
+                           : "strike recorded (below block threshold)");
 
         if (evt->payload_len > 0) {
             printf("Payload (first %u bytes): ", evt->payload_len > 32 ? 32 : evt->payload_len);
@@ -401,6 +443,13 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
     printf("[DEBUG] Found payload_map, map_fd=%d\n", map_fd);
+
+    block_map_fd = bpf_object__find_map_fd_by_name(obj, "blocklist");
+    if (block_map_fd < 0) {
+        fprintf(stderr, "[ERROR] Failed to find blocklist map: %s\n", strerror(-block_map_fd));
+        goto cleanup;
+    }
+    printf("[DEBUG] Found blocklist map, fd=%d\n", block_map_fd);
 
     link = bpf_program__attach_xdp(prog, ifindex);
     err = libbpf_get_error(link);

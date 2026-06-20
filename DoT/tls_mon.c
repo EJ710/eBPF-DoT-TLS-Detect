@@ -33,6 +33,25 @@ struct {
     __uint(max_entries, 1024);
 } payload_map SEC(".maps");
 
+/*
+ * Per-source-IP reputation. Userspace inserts an entry when it detects a
+ * malicious JA3; once `blocked` is set, the kernel drops every packet from that
+ * IP inline (at the driver) on its next connection. LRU so stale offenders
+ * self-evict without any cleanup logic.
+ */
+struct ip_rep {
+    __u64 strikes;
+    __u64 last_seen_ns;
+    __u8  blocked;
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __uint(max_entries, 4096);
+    __type(key, __u32);
+    __type(value, struct ip_rep);
+} blocklist SEC(".maps");
+
 static __always_inline int block_plain_dns(struct xdp_md *ctx, void *data, void *data_end) {
     struct ethhdr *eth = data;
     if (data + sizeof(*eth) > data_end)
@@ -97,7 +116,15 @@ int xdp_capture_payload(struct xdp_md *ctx) {
     if ((void *)ip + sizeof(*ip) > data_end) {
         return XDP_PASS;
     }
-    
+
+    // Inline enforcement: drop every packet from a source IP that userspace has
+    // already flagged as malicious (any protocol/port, not just TLS).
+    __u32 saddr = ip->saddr;
+    struct ip_rep *rep = bpf_map_lookup_elem(&blocklist, &saddr);
+    if (rep && rep->blocked) {
+        return XDP_DROP;
+    }
+
     if (ip->protocol != IPPROTO_TCP) {
         return XDP_PASS;
     }

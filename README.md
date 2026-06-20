@@ -1,10 +1,36 @@
-**This is a very simple implementation done for a lab project.**
+# eBPF-Based DoT & Malicious TLS Detection
 
+A passive, inline TLS threat detector built on eBPF/XDP. It enforces
+DNS-over-TLS (drops plaintext DNS in-kernel) and identifies malicious TLS
+**without decrypting traffic**, by fusing several signals from the cleartext
+ClientHello and connection metadata:
 
-# eBPF-Based DoT & Malicious TLS Handshake Detection
+- **JA3 fingerprinting** of the real ClientHello, matched against a known-bad DB
+- **SNI domain reputation** against a hot-reloaded threat-intel blocklist
+- **Beaconing detection** from connection timing (C2 "call home" patterns)
+- **Per-IP reputation** with strike history
 
-It enforces DoT and then uses the JA3 Strings JSON DB and pre computes the hash of the string using MD5 
-and uses it to detect malicious TLS handshakes without any packet decryption overhead
+A weighted **risk score** turns these into an `ALLOW`/`ALERT`/`BLOCK` verdict;
+on `BLOCK`, the XDP program drops every packet from the offending source inline,
+at the driver. Prometheus metrics are exported for observability.
+
+> Origin: started as a simple lab project (a hardcoded JA3 demo) and is being
+> grown into the multi-signal detector described above — see the branch notes.
+
+## Architecture
+
+```
+                  ┌──────── eBPF / XDP (kernel, data plane) ────────┐
+  packets ──────▶ │ drop plaintext DNS │ blocklist → XDP_DROP │     │
+                  │ capture ClientHello bytes ──────────────────────┤
+                  └───────────────┬─────────────────────▲───────────┘
+                       perf buffer │                     │ block IP (map)
+                  ┌───────────────▼─────────────────────┴───────────┐
+  userspace       │ parse JA3 + SNI · domain reputation · beaconing  │
+  (control plane) │ → risk score → verdict → alert / inline block    │
+                  │ → Prometheus metrics file                        │
+                  └──────────────────────────────────────────────────┘
+```
 
 ## Disclaimer
 **The provided binaries / output files may NOT work on your system.**  
@@ -25,6 +51,34 @@ Run it (use your real interface; `lo` for localhost traffic):
 
 ```bash
 sudo ./user_tls_mon <interface> ja3me.json
+```
+
+### Quick demo
+
+Runs the test HTTPS server, the attacker simulator, and the monitor together:
+
+```bash
+cd DoT
+sudo ./demo.sh lo
+```
+
+### Benchmark
+
+Measures handshake throughput and the monitor's CPU cost (start the test server
+first):
+
+```bash
+cd DoT
+sudo ./benchmark.sh <interface> 5000
+```
+
+### Threat feeds
+
+`update_feeds.sh` refreshes the domain blocklist (and JA3 feed) from live threat
+intel; cron it to stay current:
+
+```bash
+*/30 * * * * /path/to/DoT/update_feeds.sh >/dev/null 2>&1
 ```
 
 ## Changes on branch `feature/real-ja3-parsing`

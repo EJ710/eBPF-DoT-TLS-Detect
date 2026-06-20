@@ -9,7 +9,7 @@ import time
 import signal
 
 # Configuration
-DATABASE_PATH = "/home/cicada3301/Desktop/deepdot/ja3me.json"
+DATABASE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ja3me.json")
 TEST_SERVER_IP = "127.0.0.1"
 TEST_SERVER_PORT = 8443
 MIN_INTERVAL = 60  # Minimum seconds between connections (1 minute)

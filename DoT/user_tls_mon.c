@@ -20,6 +20,7 @@
 #include <time.h>
 #include "ja3.h"
 #include "beacon.h"
+#include "score.h"
 
 #define MAX_PAYLOAD_SIZE 512
 
@@ -38,10 +39,6 @@ struct ip_rep {
     __u64 last_seen_ns;
     __u8  blocked;
 };
-
-// Number of malicious handshakes from one IP before it is blocked inline.
-// 1 = block on first detection; raise for repeat-offender mode.
-#define STRIKE_THRESHOLD 1
 
 struct ja3_fingerprint {
     char *digest;
@@ -251,9 +248,10 @@ static int is_malicious_ja3(const char *ja3) {
     return 0;  // Not found = not malicious
 }
 
-// Record a malicious hit for `ip` (network byte order) and block it inline once
-// it crosses STRIKE_THRESHOLD. Returns 1 if the IP is now blocked.
-static int flag_malicious_ip(__u32 ip) {
+// Record a strike against `ip` (network byte order); if `block_now` is set,
+// mark the IP blocked so the XDP program drops it inline. Returns 1 if the IP
+// is blocked after this call. The scoring engine decides `block_now`.
+static int record_strike(__u32 ip, int block_now) {
     struct ip_rep rep = {0};
     struct timespec ts;
 
@@ -265,7 +263,7 @@ static int flag_malicious_ip(__u32 ip) {
     rep.strikes++;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     rep.last_seen_ns = (__u64)ts.tv_sec * 1000000000ULL + (__u64)ts.tv_nsec;
-    if (rep.strikes >= STRIKE_THRESHOLD)
+    if (block_now)
         rep.blocked = 1;
 
     if (bpf_map_update_elem(block_map_fd, &ip, &rep, BPF_ANY) != 0) {
@@ -290,34 +288,50 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         return; // Skip non-TLS or invalid packets
     }
 
-    // Behavioral signal: flag regular beaconing from this source, independent
-    // of whether the JA3 itself is known-bad.
+    // Behavioral signal: regular beaconing from this source, independent of
+    // whether the JA3 itself is known-bad.
     struct timespec now_ts;
     clock_gettime(CLOCK_MONOTONIC, &now_ts);
     double now = now_ts.tv_sec + now_ts.tv_nsec / 1e9;
-    if (beacon_record(evt->src_ip, now)) {
+    int beaconing = beacon_record(evt->src_ip, now);
+    if (beaconing) {
         char bip[INET_ADDRSTRLEN];
         inet_ntop(AF_INET, &evt->src_ip, bip, INET_ADDRSTRLEN);
         printf("[BEHAVIOR] Regular beaconing pattern from %s — possible C2\n", bip);
     }
 
-    // Check if JA3 is malicious
-    if (is_malicious_ja3(ja3)) {
+    // Fuse all signals into a risk score and a verdict. No single signal is
+    // trusted on its own — see score.c.
+    struct ip_rep prev = {0};
+    if (block_map_fd >= 0)
+        bpf_map_lookup_elem(block_map_fd, &evt->src_ip, &prev);
+    struct signals sig = {
+        .ja3_known_bad = is_malicious_ja3(ja3),
+        .sni_bad_rep   = 0,   /* domain reputation feed not yet wired (M5) */
+        .beaconing     = beaconing,
+        .prior_strikes = (int)prev.strikes,
+    };
+    int risk = score_compute(&sig);
+    enum verdict v = score_verdict(risk);
+
+    if (v != VERDICT_ALLOW) {
         char src_ip[INET_ADDRSTRLEN];
         char dst_ip[INET_ADDRSTRLEN];
-        time_t now;
+        time_t t_now;
         char timestr[64];
 
         inet_ntop(AF_INET, &evt->src_ip, src_ip, INET_ADDRSTRLEN);
         inet_ntop(AF_INET, &evt->dest_ip, dst_ip, INET_ADDRSTRLEN);
-        
-        time(&now);
-        strftime(timestr, sizeof(timestr), "%Y-%m-%d %H:%M:%S", localtime(&now));
 
-        printf("\n🚨 [ALERT] MALICIOUS JA3 DETECTED! 🚨\n");
+        time(&t_now);
+        strftime(timestr, sizeof(timestr), "%Y-%m-%d %H:%M:%S", localtime(&t_now));
+
+        printf("\n🚨 [%s] risk score %d/100 🚨\n", verdict_name(v), risk);
         printf("Timestamp: %s\n", timestr);
         printf("Source IP: %s, Source Port: %u\n", src_ip, evt->src_port);
         printf("Destination IP: %s, Destination Port: %u\n", dst_ip, evt->dest_port);
+        printf("Signals: ja3_known_bad=%d beaconing=%d prior_strikes=%d\n",
+               sig.ja3_known_bad, sig.beaconing, sig.prior_strikes);
         printf("Payload Length: %u bytes\n", evt->payload_len);
         printf("JA3 Fingerprint: %s\n", ja3);
 
@@ -327,11 +341,11 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         printf("SNI (server name): %s\n", sni ? sni : "(none)");
         free(sni);
 
-        // Enforce: record the strike and (once over threshold) block this IP.
-        int now_blocked = flag_malicious_ip(evt->src_ip);
+        // Enforce: record a strike; block inline only on a BLOCK verdict.
+        int blocked = record_strike(evt->src_ip, v == VERDICT_BLOCK);
         printf("Enforcement: %s\n",
-               now_blocked ? "IP BLOCKED — future packets dropped at the driver"
-                           : "strike recorded (below block threshold)");
+               blocked ? "IP BLOCKED — future packets dropped at the driver"
+                       : "alert only (strike recorded)");
 
         if (evt->payload_len > 0) {
             printf("Payload (first %u bytes): ", evt->payload_len > 32 ? 32 : evt->payload_len);
@@ -353,7 +367,7 @@ static void handle_event(void *ctx, int cpu, void *data, __u32 size) {
         }
         printf("========================\n\n");
     } else {
-        printf("[INFO] JA3 is benign or unknown\n");
+        printf("[INFO] risk score %d/100 — below alert threshold\n", risk);
     }
 
     free(ja3);

@@ -56,6 +56,11 @@ fingerprint computed from the captured TLS ClientHello:
   flags low-jitter periodic patterns (a classic C2 "call home" signature) from
   timing metadata alone — no fingerprint or decryption. A behavioral signal
   independent of the JA3 match.
+- **Risk scoring** — `score.c` fuses the signals (known-bad JA3, beaconing,
+  prior strikes; SNI reputation reserved for a future feed) into a 0–100 score
+  and an `ALLOW`/`ALERT`/`BLOCK` verdict. No single signal blocks on its own —
+  e.g. a bad JA3 alone alerts, but JA3 + beaconing blocks. The verdict (not a
+  lone JA3 match) now drives the alert and the inline block.
 - **`test_ja3.c` / `test_beacon.c`** — unit tests (`make test`). The JA3 test
   uses a known ClientHello (incl. GREASE + SNI) plus a truncation fuzz; the
   beacon test covers regular, jittered, irregular, and too-few-samples cases.

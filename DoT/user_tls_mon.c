@@ -18,8 +18,9 @@
 #include <linux/if_link.h>
 #include <bpf/btf.h>
 #include <time.h>
+#include "ja3.h"
 
-#define MAX_PAYLOAD_SIZE 128
+#define MAX_PAYLOAD_SIZE 512
 
 struct event_data {
     __u8 payload[MAX_PAYLOAD_SIZE];
@@ -120,22 +121,17 @@ static char* calculate_ja3_from_payload(const struct event_data *evt) {
         return NULL;
     }
 
-    // Check if it's TLS handshake
+    // TLS handshake: parse the real ClientHello into a JA3 string.
     if (evt->payload[0] == 0x16 && evt->payload[1] == 0x03) {
         printf("[DEBUG] Detected TLS handshake packet\n");
-        
-        // For demonstration, create a simplified JA3-like fingerprint
-        // In a real implementation, you'd parse the full TLS Client Hello
-        char *ja3 = malloc(512);
+
+        char *ja3 = ja3_from_client_hello(evt->payload, evt->payload_len);
         if (!ja3) {
-            fprintf(stderr, "[ERROR] Failed to allocate memory for JA3 string: %s\n", strerror(errno));
+            printf("[DEBUG] Not a parseable ClientHello (non-hello record or truncated capture)\n");
             return NULL;
         }
 
-        // Create a fingerprint based on available data
-        snprintf(ja3, 512, "771,4865-4867-4866-49199-60-49200-49187-49191-157-49195-156-52392-49196-10-49172-49170-49161-47-49162-53-49171,43-10-11-13-45-51-0-35-65281-5-23,29-23-24,0");
-        
-        printf("[DEBUG] Generated JA3: %s\n", ja3);
+        printf("[DEBUG] Computed JA3: %s\n", ja3);
         return ja3;
     }
     

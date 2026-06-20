@@ -9,3 +9,42 @@ and uses it to detect malicious TLS handshakes without any packet decryption ove
 ## Disclaimer
 **The provided binaries / output files may NOT work on your system.**  
 **Please recompile everything yourself using the commands provided.**
+
+## Building
+
+A `Makefile` is provided in `DoT/`:
+
+```bash
+cd DoT
+make            # build the eBPF object (tls_mon.o) + userspace monitor (user_tls_mon)
+make test       # build & run the JA3 parser unit test — pure userspace C, no root/eBPF
+make clean
+```
+
+Run it (use your real interface; `lo` for localhost traffic):
+
+```bash
+sudo ./user_tls_mon <interface> ja3me.json
+```
+
+## Changes on branch `feature/real-ja3-parsing`
+
+This branch replaces the previously **hardcoded** JA3 string with a real
+fingerprint computed from the captured TLS ClientHello:
+
+- **`ja3.c` / `ja3.h`** — a defensive ClientHello parser that walks the record,
+  cipher suites, and extensions to build the JA3 string
+  (`Version,Ciphers,Extensions,Curves,PointFormats`), stripping GREASE values
+  per RFC 8701. Every read is bounds-checked against the captured length.
+- **`user_tls_mon.c`** — the TLS branch now calls `ja3_from_client_hello()`
+  instead of emitting a fixed string; the existing MD5 + `ja3me.json` lookup is
+  unchanged and now receives a real fingerprint.
+- **`tls_mon.c`** — capture window raised `128 -> 512` bytes so a full
+  ClientHello reaches userspace. *This enlarges the verified copy loop — confirm
+  the program still loads under the verifier on your kernel.*
+- **`test_ja3.c`** — unit test with a known ClientHello (incl. GREASE) plus a
+  truncation fuzz; verifies parser correctness without needing eBPF.
+
+> Status: the parser is unit-tested in userspace, but the full eBPF build has
+> **not yet been run on-target** — verify `make` and a live capture on Linux
+> before merging.

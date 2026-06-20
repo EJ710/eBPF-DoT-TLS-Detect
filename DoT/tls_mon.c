@@ -8,7 +8,14 @@
 #include <bpf/bpf_endian.h>
 #include <linux/in.h>
 
-#define MAX_PAYLOAD_SIZE 128
+/*
+ * Capture window for the TLS payload. Raised from 128 -> 512 so a full
+ * ClientHello (cipher suites + extensions) reaches userspace for real JA3
+ * parsing; 128 bytes truncated it before the extensions. NOTE: this enlarges
+ * the verified copy loop below — re-check it loads under the verifier on the
+ * target kernel, and raise further only if your ClientHellos are larger.
+ */
+#define MAX_PAYLOAD_SIZE 512
 
 struct event_data {
     __u8 payload[MAX_PAYLOAD_SIZE];

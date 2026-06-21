@@ -8,3 +8,4 @@ DoT/test_metrics
 DoT/ja3_fingerprints.csv
 DoT/tls_mon_metrics.prom
 *.o
+.DS_Store

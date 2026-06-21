@@ -43,7 +43,7 @@ A `Makefile` is provided in `DoT/`:
 ```bash
 cd DoT
 make            # build the eBPF object (tls_mon.o) + userspace monitor (user_tls_mon)
-make test       # build & run the JA3 parser unit test — pure userspace C, no root/eBPF
+make test       # build & run all unit tests (ja3/sni/beacon/score/reputation/metrics)
 make clean
 ```
 
@@ -61,6 +61,20 @@ Runs the test HTTPS server, the attacker simulator, and the monitor together:
 cd DoT
 sudo ./demo.sh lo
 ```
+
+**Seeing a detection.** Because JA3 is now computed from the *real* ClientHello,
+the demo client's fingerprint must be in `ja3me.json` for a JA3 match to fire
+(the bundled DB is real-world malware JA3s, which your local client won't
+match). To trigger a `BLOCK`:
+
+1. Start the monitor; note the `[DEBUG] Computed JA3` line and the MD5 digest it
+   prints for your client.
+2. Add that digest as an entry in `ja3me.json` (so `ja3_known_bad` fires → 60).
+3. Uncomment `localhost` in `domain_blocklist.txt` (so `sni_bad_rep` fires →
+   +30). Combined score 90 ⇒ `BLOCK`, and the source IP is dropped inline.
+
+This is by design — the detector reflects real traffic rather than a hardcoded
+trigger.
 
 ### Benchmark
 

@@ -152,26 +152,9 @@ static char* calculate_ja3_from_payload(const struct event_data *evt) {
         printf("[DEBUG] Computed JA3: %s\n", ja3);
         return ja3;
     }
-    
-    // Check if it's HTTP request (for testing purposes)
-    if (evt->payload[0] == 'G' || evt->payload[0] == 'P' || evt->payload[0] == 'H') {
-        printf("[DEBUG] Detected HTTP request - simulating TLS for testing\n");
-        
-        // For HTTP requests to HTTPS ports, simulate a malicious JA3
-        char *ja3 = malloc(512);
-        if (!ja3) {
-            fprintf(stderr, "[ERROR] Failed to allocate memory for JA3 string: %s\n", strerror(errno));
-            return NULL;
-        }
 
-        // Use one of the known malicious JA3s from your database for testing
-        snprintf(ja3, 512, "769,49172-49162-57-56-53-49171-49161-51-50-47-49169-49159-5-49195-49196-49199-49200-158-159-156-157-255,11-10-13,14-13-25-11-12-24-9-10-22-23-8-6-7-20-21-4-5-18-19-1-2-3-15-16-17,0-1-2");
-        
-        printf("[DEBUG] Simulated malicious JA3 for testing: %s\n", ja3);
-        return ja3;
-    }
-
-    printf("[DEBUG] Unknown packet type, first bytes: %02x %02x\n", evt->payload[0], evt->payload[1]);
+    printf("[DEBUG] Not a TLS ClientHello, first bytes: %02x %02x\n",
+           evt->payload[0], evt->payload[1]);
     return NULL;
 }
 
